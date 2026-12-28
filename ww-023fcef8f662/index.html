@@ -1732,7 +1732,7 @@ function bodyOf(i){ if(bodies[i]) return bodies[i]; const sp=SPECS[i],o=new THRE
   arm.rotation.order='ZYX'; arm.add(W.tip=new THREE.Object3D); W.arm=arm; W.geo=[wa.geo(),wb.geo()];
   wg.add(arm); wg.matrixAutoUpdate=false; wg.matrix.makeBasis(V(1,0,0),W.u,W.n).setPosition(0,W.p[0]+W.n.y*.012,W.p[1]+W.n.z*.012); h.add(wg);
   const lb=rig&&lampBones(rig,sp),fl=s=>rig?.mark('exhaust',[sp.flame[0]*s,sp.flame[1],sp.flame[2]]);
-  const B_={o,gm,gf,seam,rig,cb,ab,lb,cab:furnish(i,h),wip:W,glows:lampsOf(o,sp.heads,.55,0x9fc8ff).map(g=>{if(g.position.y>sp.ws[1][0]-.1)roofHalo(g,sp.ws);return g}),tails:lampsOf(o,sp.tails,.6,0xff1206),flames:[1,-1].map(s=>{ const g=glow(hang(rig,o,fl(s)),sp.flame[0]*s,sp.flame[1],sp.flame[2],.01,0x6fa8ff); g.userData.b=fl(s); return g }),rim:rimOf(sp.id)}; if(rig) for(const[L,S]of[[sp.heads,B_.glows],[sp.tails,B_.tails]]){ let n=0; for(const p of L) for(const k of p[0]?[0,1]:[0]) S[n++].userData.b=lb.get(p)[k] }
+  const B_={o,gm,gf,seam,rig,cb,ab,lb,pb:rig&&panelBones(rig,sp),cab:furnish(i,h),wip:W,glows:lampsOf(o,sp.heads,.55,0x9fc8ff).map(g=>{if(g.position.y>sp.ws[1][0]-.1)roofHalo(g,sp.ws);return g}),tails:lampsOf(o,sp.tails,.6,0xff1206),flames:[1,-1].map(s=>{ const g=glow(hang(rig,o,fl(s)),sp.flame[0]*s,sp.flame[1],sp.flame[2],.01,0x6fa8ff); g.userData.b=fl(s); return g }),rim:rimOf(sp.id)}; if(rig) for(const[L,S]of[[sp.heads,B_.glows],[sp.tails,B_.tails]]){ let n=0; for(const p of L) for(const k of p[0]?[0,1]:[0]) S[n++].userData.b=lb.get(p)[k] }
   glowJoin(o,[...B_.glows,...B_.tails],rig); joinBody(o,B_.cab,W,rig,cb); return bodies[i]=B_; }
 function setCar(i){ if(vis) partsBack(vis.rig); carId=(i+SPECS.length)%SPECS.length; if(vis) vis.o.visible=false; vis=bodyOf(carId); vis.o.visible=true; fitCar(SPECS[carId]); bonesReset(); rimI.geometry=vis.rim; vis.rim.setAttribute('soil',rimA); for(const I of[tireI,rimI,discI,calI]) I.count=NW; susI.geometry.instanceCount=NW; winchOff(true); winchFit(); for(let i=0;i<6;i++) calI.setColorAt(i,_col.set(spec.cal)); calI.instanceColor.needsUpdate=true; ant.pv=null;
   const sp=SPECS[carId],Z=sp.wheels.map(w=>w[1]); U.uWz.value.set(Z[0],Z[1],Z[2]??Z[1]); U.uBh.value.set(...sp.dirt); U.uCb.value.set(...sp.cab[0]);U.uCw.value.set(...sp.cab[1]);{ const W=vis.wip; U.uWp.value.set(0,W.p[0],W.p[1],W.park);U.uWu.value.set(W.fold,W.u.y,W.u.z);U.uWe.value.set(...W.edge); } U.uKs.value.set(sp.half[0],sp.half[1],sp.com); { const h=sp.dirt[1]/2+.15; U.uVb.value.set(sp.half[0]*1.2+.1,h*1.2,sp.half[1]*1.15,h-sp.com); } }
@@ -2146,7 +2146,7 @@ const input={steer:0,gas:0,brake:0,hand:0,nitro:0};
 function normalAt(x,z,o){const e=.35;return o.set(groundAt(x-e,z)-groundAt(x+e,z),2*e,groundAt(x,z-e)-groundAt(x,z+e)).normalize()}
 function reset(z){ const s={...at(z)},s1=at(z+4).c; car.p.set(s.c,0,z); car.q.setFromAxisAngle(UP,Math.atan2(s1-s.c,4)); 
   let y=-1e9;for(let a=-2;a<=2;a+=.5)for(let b=-1.2;b<1.3;b+=.6)y=Math.max(y,groundAt(s.c+b,z+a)); car.p.y=y+COMY+.12; car.v.set(0,0,0);car.w.set(0,0,0);car.flip=0; winchOff(true); bonesReset();
-  for(const w of car.wheels){w.s=w.s0-.05;w.sv=0;w.om=0;w.pv=0;w.sq=0;w.hold=false} }
+  for(const w of car.wheels){w.s=w.s0-.05;w.sv=0;w.om=0;w.pv=0;w.sq=0;w.bend=0;w.hold=false} }
 function step(h){ physT+=h;
   f.set(0,-M*G,0);T.set(0,0,0);
   up.set(0,1,0).applyQuaternion(car.q);fw.set(0,0,1).applyQuaternion(car.q);lf.set(1,0,0).applyQuaternion(car.q);
@@ -2198,7 +2198,7 @@ function step(h){ physT+=h;
     if(w.s>SMAX-.11) Fs+=95000*Math.max(1,w.q)*(w.s-SMAX+.11); if(w.s<SMIN+.05) Fs+=90000*(w.s-SMIN-.05);
     t1.copy(up).multiplyScalar(Fs); rel.addScaledVector(up,-w.s); addF(t1,rel);
     w.sv+=h*((upF-Fs)/MW-G*up.y-acc); w.s+=w.sv*h;
-    if(w.s>SMAX){w.s=SMAX; if(w.sv>0){car.hit=Math.max(car.hit,w.sv*.12);w.sv=0}} if(w.s<SMIN){w.s=SMIN;w.sv=Math.max(0,w.sv)}
+    if(w.s>SMAX){w.s=SMAX; if(w.sv>0){car.hit=Math.max(car.hit,w.sv*.12);bendRim(w,w.sv);w.sv=0}} if(w.s<SMIN){w.s=SMIN;w.sv=Math.max(0,w.sv)}
     w.rot+=w.om*h;
   }
   // chassis contact with ground and canyon walls
@@ -2632,12 +2632,12 @@ function showerHit(x,y,z,e){ const r=Math.random,[hw,L]=spec.half,sx=Math.sign(x
   if(r()<.55*wetKeep){ const side=hw-Math.abs(x)<L-Math.abs(z)||r()<.5,h=spec.cab[0][2]-.1; side?go(sx*(hw+.08),h,z+(r()-.5)*.8,sx*(.5+r()*.9),.1,(r()-.5)*.5,.18+r()*.22,.85,.5+r()*.2,6):go(x+(r()-.5)*.8,h,Math.sign(z)*(L+.08),(r()-.5)*.5,.1,(Math.sign(z)||1)*(.5+r()*.9),.18+r()*.22,.85,.5+r()*.2,6); }
   if(r()<.10*wetKeep) go(x,y+.25,z,(r()-.5)*2,.7+r(),(r()-.5)*2,.6+r()*.6,.20,1+r()*.6,2); }
 /* Water, mud and chips cannot pass through the fenders and the body. spec.pan lists panels as [x from, x to, outline of [z,y]] for both sides, measured like the model.
-   A particle that crossed a panel during this step returns to its side and slides along it; next to a panel its picture is kept small enough not to stick out */
+   A particle that crossed a panel during this step returns to its side and slides along it; next to a panel its picture is kept small enough not to stick out. A panel is gone together with its part, see panelBones */
 const pnA=V(),pnB=V();
 function panels(i,dt){ const P=du.p,W=du.v,Q=du.q,p=i*3,q=i*4; pnA.set(P[p]+org.x-car.p.x,P[p+1]+org.y-car.p.y,P[p+2]+org.z-car.p.z); if(pnA.lengthSq()>spec.half[1]**2+4) return;
   pnB.crossVectors(car.w,pnA); const a=W[p]-car.v.x-pnB.x,b=W[p+1]-car.v.y-pnB.y,c=W[p+2]-car.v.z-pnB.z, x1=pnA.dot(lf),y1=pnA.dot(up)+COMY,z1=pnA.dot(fw), vy=a*up.x+b*up.y+c*up.z,vz=a*fw.x+b*fw.y+c*fw.z,x0=x1-(a*lf.x+b*lf.y+c*lf.z)*dt,y0=y1-vy*dt,z0=z1-vz*dt;
   { const[B,C]=spec.cab,k=clamp((y1-B[2])/(B[3]-B[2]),0,1); if(y1>B[1]&&y1<B[3]&&z1>B[0]&&z1<lerp(C[2],C[3],k)&&Math.abs(x1)<lerp(C[0],C[1],k)){ du.life[i]=Math.min(du.life[i],.001); return } } // nothing flies about inside the cabin
-  let cap=9; for(const[xa,xb,L]of spec.pan){ const ax=Math.abs(x1); if(ax<xa-.05||ax>xb+.05) continue;
+  let cap=9; for(let n=0;n<spec.pan.length;n++){ const[xa,xb,L]=spec.pan[n],ax=Math.abs(x1); if(ax<xa-.05||ax>xb+.05||vis.pb&&isOff(vis.pb[n][x1>0?0:1])) continue;
     for(let j=0;j<L.length-1;j++){ const[az,ay]=L[j],dz=L[j+1][0]-az,dy=L[j+1][1]-ay,l=Math.hypot(dz,dy),nz=-dy/l,ny=dz/l, d0=(z0-az)*nz+(y0-ay)*ny,d1=(z1-az)*nz+(y1-ay)*ny,on=t=>t>-.04&&t<l+.04;
       if(d0*d1<=0&&d0!=d1){ const t=d0/(d0-d1),zc=lerp(z0,z1,t),yc=lerp(y0,y1,t); if(on(((zc-az)*dz+(yc-ay)*dy)/l)){ // back to the side it came from
           const s=d0>=0?1:-1,vn=vz*nz+vy*ny,mv=s*.05-d1,k=-1.12*vn; for(const[e,o]of[[0,'x'],[1,'y'],[2,'z']]){ const n=fw[o]*nz+up[o]*ny; P[p+e]+=n*mv; W[p+e]+=n*k; } cap=.12; pan.hits++; break } }
@@ -3030,8 +3030,8 @@ function pose(dt){
     const W=_w.set(sd*KO,0,0).applyQuaternion(_st); W.x+=kx;W.y+=y;W.z+=z;
     _q.copy(_st); if(sd<0) _q.multiply(FLIP); _u.copy(_q); if(f) _u.multiply(_q2.setFromAxisAngle(AX,-CASTER*sd)); uprI.setMatrixAt(i,_m.compose(_a.set(kx,y,z),_u,_s.set(1,1,1)));
     const R=_r.set(-.012,-.080,-.130*sd).applyQuaternion(_u); R.x+=kx;R.y+=y;R.z+=z; // steering rod end
-    _q.multiply(_q2.setFromAxisAngle(AX,sd*w.rot)); _m.compose(W,_q,_s.set(ws,k,k)); { const h=_a.copy(W).applyQuaternion(carG.quaternion).add(car.p); U.uWh.value[i].set(h.x,h.y,h.z,w.r); } { const n=w.con?w.n:up,_r=_dn; _r.copy(n).negate().applyQuaternion(_u2.copy(carG.quaternion).conjugate()).applyQuaternion(_u2.copy(_q).conjugate()); tyA.setXYZW(i,_r.x*ws/k,_r.y,_r.z,w.sq/k*flat); }
-    tireI.setMatrixAt(i,_m); rimI.setMatrixAt(i,_m); discI.setMatrixAt(i,_m);
+    _q.multiply(_q2.setFromAxisAngle(AX,sd*w.rot)); if(w.bend){ _st.copy(_q); _q.multiply(_q2.setFromAxisAngle(_a.set(0,Math.cos(w.ba),Math.sin(w.ba)),w.bend)) } /* a bent rim, see bendRim */ _m.compose(W,_q,_s.set(ws,k,k)); { const h=_a.copy(W).applyQuaternion(carG.quaternion).add(car.p); U.uWh.value[i].set(h.x,h.y,h.z,w.r); } { const n=w.con?w.n:up,_r=_dn; _r.copy(n).negate().applyQuaternion(_u2.copy(carG.quaternion).conjugate()).applyQuaternion(_u2.copy(_q).conjugate()); tyA.setXYZW(i,_r.x*ws/k,_r.y,_r.z,w.sq/k*flat); }
+    tireI.setMatrixAt(i,_m); rimI.setMatrixAt(i,_m); if(w.bend) _m.compose(W,_q.copy(_st),_s); discI.setMatrixAt(i,_m);
     // the caliper steers with the wheel but does not turn: behind the front axle, ahead of the rear ones, a little above
     _q.multiply(_q2.setFromAxisAngle(AX,-sd*w.rot+Math.atan2(-.42,(f?-.9:.9)*sd))); calI.setMatrixAt(i,_m.compose(W,_q,_s));
     link(linkI,b,  ix,yo-.24,z+.30, kx,y-.15,z+kc,sd); link(linkI,b+1,ix,yo-.24,z-.30, kx,y-.15,z+kc,sd);
@@ -3592,12 +3592,18 @@ function winchMark(){ const h=hooked(),m=$('wMark'),n=$('wName'); if($('winch').
 const BLOWN=.3, BLOWH=.5, PARTFAR=250, tP=V(), tC=V(), tD=V(), tK=V(), tM=new THREE.Matrix4(), tN=new THREE.Matrix4(), tI=new THREE.Matrix4(), tQ=new THREE.Quaternion(), uOff={value:0}; // uOff: a bit for every bone whose lamps are out
 const isOff=k=>!!k&&!!vis.rig?.J[k-1].off, aliveBone=(r,k)=>{ while(k&&r.J[k-1].off) k=r.J[k-1].up; return k };
 const weakest=r=>{ r.weak=1/0; for(const j of r.J) if(j.s>0&&!j.off) r.weak=Math.min(r.weak,j.s) };
+// the bones that the panels against flying water (spec.pan) belong to, left and right: the part whose box holds most corners of the panel, the smaller of two such parts
+const panelBones=(rig,sp)=>sp.pan.map(([xa,xb,L])=>[1,-1].map(s=>{ let k=0,best=L.length/2,size=1e9; rig.J.forEach((j,i)=>{ const n=L.filter(([z,y])=>j.box.distanceToPoint(tP.set(s*(xa+xb)/2,y,z))<.08).length; const a=j.box.getSize(tK),v=a.x*a.y*a.z; if(n>best||n==best&&k&&v<size){ best=n;k=i+1;size=v } }); return k }));
 // the part of the lamps of a block that still sit on the car
 const lampsLeft=p=>{ if(!vis.rig?.loose.length) return 1; const[a,b]=vis.lb.get(p); return 1-(isOff(a)+isOff(b))/2 };
 /* A blow of v m/s at the place o, from the centre of mass in the directions of the world. Every contact of the physics calls it in every step; w: what the car touches, or the corner it touches with.
    Only the first touch is a blow: a stone that scrapes along under the whole car would otherwise knock off everything above its way */
-function batter(v,o,w){ const r=vis.rig; if(!r||r.weak==1/0) return; const t=w.tb; w.tb=physT; if(physT-t<.25||v<=r.weak||demo) return; tP.copy(o).applyQuaternion(tQ.copy(car.q).conjugate()); tP.y+=COMY;
+function batter(v,o,w){ const r=vis.rig,t=w.tb; w.tb=physT; if(physT-t<.25||demo||v<=Math.min(r?r.weak:1/0,BENDV)) return; tP.copy(o).applyQuaternion(tQ.copy(car.q).conjugate());
+  for(const q of car.wheels) bendRim(q,v*.5**(Math.max(0,tP.distanceTo(tK.set(q.x,q.s,q.z))-q.r-BLOWN)/BLOWH)); if(!r) return; tP.y+=COMY;
   r.J.forEach((j,i)=>{ if(j.s>0&&!j.off&&v*.5**(Math.max(0,j.box.distanceToPoint(tP)-BLOWN)/BLOWH)>j.s) tearOff(r,i+1,v) }) }
+/* A hard blow beside a wheel, or a landing that drives it into its stop, bends the rim: the wheel then runs out of true, tilted by w.bend about a line across it (w.ba) that turns with it.
+   Every blow adds a little, up to BENDM. Only the look of the tyre and the rim: the brake disc, the grip and the steering stay as they are. A reset gives straight wheels */
+const BENDV=12, BENDM=.075; function bendRim(w,v){ if(v<=BENDV||demo) return; if(!w.bend){ w.bend=0; w.ba=Math.random()*6.2832 } w.bend=Math.min(BENDM,w.bend+.010+(v-BENDV)*.0015) }
 function tearOff(r,k,v){ const j=r.J[k-1],box=j.box.clone(),b=newLoad({k:'part',key:'part'+k,on:true,done:true,grp:-1,mu:.6,buoy:.6,M:0,parts:[],hit:0}); tI.copy(r.m[k]).invert();
   r.J.forEach((c,i)=>{ let q=i+1; while(q&&q!==k) q=r.J[q-1].up; if(!q||c.off) return; c.off=b; b.M+=c.mass; box.union(c.box); b.parts.push([i+1,tI.clone().multiply(r.m[i+1])]); if(i<31) uOff.value|=1<<i+1 });
   const c=b.c=box.getCenter(V()),e=box.getSize(V()).multiplyScalar(.5); b.M=Math.max(3,b.M); b.R=e.length();
@@ -3859,7 +3865,7 @@ function frame(now){
   if(paused){if(au?.on)ambience(0,0);if(gfxOpen){giStep();shadeStep();plantLod();leafShadows(raw)}}else tick(dt); streamChunks(car.p.z,fw.z>-.3?1:-1,paused&&gfxOpen?24:chunks.has(Math.floor(car.p.z/CH)+(fw.z>-.3?5:-5))?1:2.5); mirrorStep(); seeStep(); drawMain(); if(OPT.fps) fpsStep(raw,performance.now()-t0);
 }
 document.addEventListener('visibilitychange',()=>{if(au?.on)document.hidden?au.A.suspend():au.A.resume()});
-window.buggy={rig:()=>({THREE,V,Geo,SPECS,CAB,furnish,wiperOf,tireI,rimI,discI,calI,susI,flagGeo,KO,mats,trim,steel,cloth2,shellM,ledM}),cost,sus:susA,susT,bones:{A:boneA,T:boneT,step:bonesStep,batter},winch:WIN,loads,findsAt,get aim(){return aim},winchHook,winchOff,get orbit(){return[orbit,orbitP]},padStep,padSetup,padRead,pad,get padCur(){return padCur},mix:()=>MIX,mixPack,pools,ps,set veil(v){veil=v},pace,get dpr(){return dpr},get low(){return low},get aa(){return aaL[aa]},aaL,get main(){return mainT},get fill(){return fill},get wetFill(){return wetFill},get load(){return load},set load(v){load=v},swap,swapTo,get cab(){return vis.cab},pickCar,look:(o,p)=>{orbit=o;orbitP=p;OPT.cab.o=o;OPT.cab.p=p},keys,touch,car,get spec(){return spec},setCar,archesOf,input,tick,R,scene,cam,setCam,reset,chunks,takeOver,stream:streamChunks,render:()=>{mirrorStep();mirrorStep(1);seeStep();drawMain()},shot:n=>{camMode=3;shot=n;shotT=99;snap=true},at,groundAt,typeOf,tunnelIn,lakeNear,streamsNear,waterLevel,lod:plantLod,lean,pose,wipe,camera,U,gw,craters,crater,groundInfo,slam,shade:shadeAll,dirt:bodyD,GV,get LOOK(){return LOOK},pageSource,gotoZone,gfxZone,gfxApply,litAt,clearance,archT,bakeSun,BE,D7,veg,beamU,hm,hT,wv,stamp,waveStep,room,camFree,get pull(){return pull},gfxRead,get vis(){return vis},puffs:du,dustO:()=>org,bow,fallW,topAt,sheetsNear,pan,lens:ln,lensStep,time:t=>{tod=t*Math.PI;daylight(0);giAll()},goto:z=>{reset(z);snap=true;sect.clear();streamChunks(z,1,1e5)},giAll,sectI,soil:soilA,rimSoil:rimA,heap,trick,play,audio:()=>au,rpm:()=>[rpm,gear],eng,engine,blow,nearB,snd,OPT,get paused(){return paused},get score(){return score}};
+window.buggy={rig:()=>({THREE,V,Geo,SPECS,CAB,furnish,wiperOf,tireI,rimI,discI,calI,susI,flagGeo,KO,mats,trim,steel,cloth2,shellM,ledM}),cost,sus:susA,susT,bones:{A:boneA,T:boneT,step:bonesStep,batter},winch:WIN,loads,findsAt,get aim(){return aim},winchHook,winchOff,get orbit(){return[orbit,orbitP]},padStep,padSetup,padRead,pad,get padCur(){return padCur},mix:()=>MIX,mixPack,pools,ps,set veil(v){veil=v},pace,get dpr(){return dpr},get low(){return low},get aa(){return aaL[aa]},aaL,get main(){return mainT},get fill(){return fill},get wetFill(){return wetFill},get load(){return load},set load(v){load=v},swap,swapTo,get cab(){return vis.cab},pickCar,look:(o,p)=>{orbit=o;orbitP=p;OPT.cab.o=o;OPT.cab.p=p},keys,touch,car,get spec(){return spec},setCar,archesOf,input,tick,R,scene,cam,setCam,reset,chunks,takeOver,stream:streamChunks,render:()=>{mirrorStep();mirrorStep(1);seeStep();drawMain()},shot:n=>{camMode=3;shot=n;shotT=99;snap=true},at,groundAt,typeOf,tunnelIn,lakeNear,streamsNear,waterLevel,lod:plantLod,lean,pose,wipe,camera,U,gw,craters,crater,groundInfo,slam,shade:shadeAll,dirt:bodyD,GV,get LOOK(){return LOOK},pageSource,gotoZone,gfxZone,gfxApply,litAt,clearance,archT,bakeSun,BE,D7,veg,beamU,hm,hT,wv,stamp,waveStep,room,camFree,get pull(){return pull},gfxRead,get vis(){return vis},puffs:du,dustO:()=>org,bow,fallW,topAt,sheetsNear,pan,panels,lens:ln,lensStep,time:t=>{tod=t*Math.PI;daylight(0);giAll()},goto:z=>{reset(z);snap=true;sect.clear();streamChunks(z,1,1e5)},giAll,sectI,soil:soilA,rimSoil:rimA,heap,trick,play,audio:()=>au,rpm:()=>[rpm,gear],eng,engine,blow,nearB,snd,OPT,get paused(){return paused},get score(){return score}};
 hot?.snapshot?.(()=>({seed:SEED,z:car.p.z,dist:maxZ,drive:!demo,auto,cam:camMode,tod,score,car:carId}));
 requestAnimationFrame(frame);
 }
