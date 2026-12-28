@@ -1,4 +1,4 @@
-// Service worker of the game on its own page (see .github/workflows/beta.yml). With it Chrome offers to install the game by itself, and the installed game starts without a network.
+// Service worker of the game on its own page (see tools/publish.sh). With it Chrome offers to install the game by itself, and the installed game starts without a network.
 // The network always comes first, so an update of the game is never held back by the cache; only the engine, whose address names its version, is taken from the cache.
 const CACHE = 'wheelers-1', ENGINE = /\/three@[\d.]+\//;
 const load = async (req, key) => { const r = await fetch(req); if (r.status === 200) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(key, copy)).catch(() => {}); } return r; };
