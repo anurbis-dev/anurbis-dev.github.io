@@ -3139,7 +3139,7 @@ const keys={}, touch={steer:0,gas:0,brake:0,nitro:0,hand:0,reel:0}; let auto=sav
 function setAuto(v){auto=v;if(v)engine(true);$('bAuto').setAttribute('aria-pressed',v)}
 // the player starts from a standstill; until the first pedal the parking brake holds the car on slopes
 let parked=false;
-function takeOver(){demo=false;engine(true,true);swapEnd();cabWarm();reset(car.p.z);parked=true;fullscreen();$('ui').classList.remove('demo');setAuto(false);setCam(0);zoneNow=-1;setSound(true)}
+function takeOver(){demo=false;engine(true,true);swapEnd();cabWarm();reset(car.p.z);rivGrid();parked=true;fullscreen();$('ui').classList.remove('demo');setAuto(false);setCam(0);zoneNow=-1;setSound(true)}
 // the action (E, X on a gamepad): the winch listens to it and hooks, held it reels, a short press lets go, see winch.js
 const action=()=>dispatchEvent(new Event('action'));
 const KM={KeyW:'u',ArrowUp:'u',KeyS:'d',ArrowDown:'d',KeyA:'l',ArrowLeft:'l',KeyD:'r',ArrowRight:'r',Space:'h',ShiftLeft:'n',ShiftRight:'n'};
@@ -3817,7 +3817,7 @@ function warmDraw(P,h,other){ const S=new Set(P),K=[],was=h.visible; scene.trave
   try{ R.render(scene,cam) } finally{ R.setScissorTest(false);size0(); h.visible=was; if(other) other.o.visible=false; for(const[o,m,f]of K){ o.layers.mask=m;o.frustumCulled=f } } }
 
 /* ================= other cars on the road =================
-   Only draws them: who drives and how is up to the caller. r=addRival(number in SPECS), then every frame set r.p (centre of mass), r.q and of r.wheels, which look like car.wheels, at least
+   Only draws them: who drives and how is in race.js. r=addRival(number in SPECS), then every frame set r.p (centre of mass), r.q and of r.wheels, which look like car.wheels, at least
    s, rot, a, con, pen, fn, n; rivalStand() does it all for a car that just follows the ground. r.brk: brake lights 0..1, r.lean, r.dirt as bodyD, soil and rim of a wheel as in soilStep.
    await rivalsReady() behind a loading screen: the shaders are built before the first picture. removeRival(r).
    A phone pays for draws, not for triangles, so whatever turns is shared: tyres, discs, calipers, suspension of all rivals are one draw each, rims one for every model of a car.
@@ -3916,11 +3916,103 @@ const rivalsWet=()=>rivals.some(r=>r.in&&r.d<SEEF&&waterLevel(r.p.z)>r.p.y-r.sp.
 function rivalStand(r,x,z,yaw,dt=0){ const L=r.wheels,zf=L[0].z,zb=L.at(-1).z,hw=Math.abs(L[0].x),sn=Math.sin(yaw),cs=Math.cos(yaw),g=(a,b)=>groundAt(x+a*cs+b*sn,z-a*sn+b*cs), f1=g(hw,zf),f2=g(-hw,zf),b1=g(hw,zb),b2=g(-hw,zb),way=dt?(x-r.p.x)*sn+(z-r.p.z)*cs:0;
   r.q.setFromAxisAngle(UP,yaw).multiply(_q.setFromAxisAngle(AX,-Math.atan2((f1+f2-b1-b2)/2,zf-zb))).multiply(_q.setFromAxisAngle(AZ,Math.atan2((f1+b1-f2-b2)/2,2*hw))); const a=(f1+f2)/2,b=(b1+b2)/2; r.p.set(x,lerp(a,b,zf/(zf-zb))+r.sp.com,z); r.up.set(0,1,0).applyQuaternion(r.q);
   for(const w of L){ rivV.set(w.x,0,w.z).applyQuaternion(r.q).add(r.p); w.s=clamp((groundAt(rivV.x,rivV.z)+w.r-rivV.y)/r.up.y,w.s0-DROOP,w.s0+BUMP); w.con=true; w.rot+=way/w.r; w.om=dt?way/dt/w.r:0; normalAt(rivV.x,rivV.z,w.n) } }
-/* ?rivals=4: so many cars drive along with the player, each further away than the last. A look at how they are drawn and what they cost, no race */
-const rivShow={L:[],z:0}, RIVAT=[9,24,52,85,15,34,65,110];
-function rivalsShow(n){ for(const r of rivShow.L) removeRival(r); rivShow.L=[]; for(let k=0;k<Math.min(n,RIVN);k++){ const r=addRival((carId+1+k)%ROAM); if(r) rivShow.L.push(r) } rivShowStep(0) }
-function rivShowStep(dt){ rivShow.L.forEach((r,k)=>{ if(!rivals.includes(r)) return; const z=car.p.z+RIVAT[k],s=at(z),x=s.c+(k&1?-1:1)*Math.min(2.6,s.l*.5); rivalStand(r,x,z,Math.atan2(at(z+3).c-at(z-3).c,6),dt); r.brk=car.brk>100?1:0 }) }
-{ const n=+new URLSearchParams(location.search).get('rivals')||0; rivShow.want=n; }
+
+/* ================= rivals that drive: physics and drivers =================
+   r=addRacer(number in SPECS,{z,o,skill,leash}): a rival of rivals.js with a body of its own and somebody at the wheel. z: the place along the road, o: metres from its middle,
+   skill about .8..1.1, leash: it never leaves the player for good (a drive without a finish). r.wait=true holds it on the brake, for a start. removeRival(r) takes it away.
+   The body is as real as the player's: mass, springs, tyres with a limit, jumps, blows that push both cars. It is cheaper in three places: a wheel has no mass, the ground under it is
+   a slope measured 60 times a second, and it turns with the road instead of being spun by the engine.
+   The driver knows the road ahead and nothing else the player could not: brakes before a turn, picks a lane between boulders and cars, backs out when stuck. */
+const RACEP=1/60, RBAND=.12, raF=V(), raT=V(), raU=V(), raW=V(), raL=V(), raR=V(), raV=V(), raN=V(), raC=V(), raI=new THREE.Quaternion();
+const roadC=z=>{ const k=Math.floor(z),f=z-k; return sectI(k).c*(1-f)+sectI(k+1).c*f }; // the middle of the road, without the shared result of at()
+function addRacer(i,{z=car.p.z+10,o=0,skill=1,leash=false}={}){ const r=addRival(i); if(!r) return null; const sp=r.sp,zf=sp.wheels[0][1],rear=sp.wheels.slice(1),zr=-rear.reduce((a,w)=>a+w[1],0)/rear.length;
+  for(const w of r.wheels) w.q=sp.M*G/2/(zf+zr)*(w.front?zr:zf/rear.length)/3188; // the load at rest, as in fitCar
+  r.v=V(); r.w=V(); r.I=V(...sp.I); r.m=sp.M; r.bp=sp.bp.flatMap(([x,y,c])=>[V(x,y-sp.com,c),V(-x,y-sp.com,c)]);
+  r.drv={skill,leash,lane:(h2(i*7+rivals.length,51)-.5)*3,o,os:o,t:0,goal:0,stuck:0,back:0,over:0,steer:0,gas:0,brake:0,rocks:[],hit:[],resets:0,seed:rivals.length*37}; r.wait=false; racerPut(r,z,o); return r }
+function racerPut(r,z,o){ rivalStand(r,roadC(z)+o,z,Math.atan2(roadC(z+3)-roadC(z-3),6)); r.v.set(0,0,0); r.w.set(0,0,0); const D=r.drv; D.o=D.os=o; D.t=D.stuck=D.back=D.over=D.steer=0; r.ground=r.wheels.length; r.rough=true; for(const w of r.wheels) w.om=0 }
+const racers=()=>rivals.filter(r=>r.drv);
+/* --- the driver --- */
+const roadW=s=>s.pl>.5?11:s.f>.3?4:s.o>.3?3.4:Math.min(7.5,Math.min(s.l,s.r)-3.2); // how far from the middle it is good to drive
+function raceLook(r,sp){ const D=r.drv,z=r.p.z,hw=r.sp.half[0],off=r.p.x-roadC(z),s=sectI(Math.floor(z+12)),W=roadW(s),band=r.band;
+  // what stands ahead; chunks further than the player sees are not built, there the road is free
+  D.rocks.length=0; for(let c=Math.floor((z-4)/CH);c<=Math.floor((z+55)/CH);c++) for(const o of chunks.get(c)?.rocks||[]){ const dz=o.z-z; if(dz<-6||dz>55||Math.abs(o.x-roadC(o.z))>W+6) continue; D.rocks.push(o) }
+  const wall=[]; for(const o of D.rocks) if(o.kind>=2||o.h>.35) wall.push([o.z-z,o.x-roadC(o.z),o.r,o.kind>=2?1:.12]);
+  for(const b of loads.values()) if(b.on&&b.p.z-z>-4&&b.p.z-z<55) wall.push([b.p.z-z,b.p.x-roadC(b.p.z),b.half||b.R,b.half?.3:1]); for(const k of[0,1]){ const P=findsAt(Math.floor(z/SEG)+k).pit; if(P&&P.z>z&&P.z-z<55) wall.push([P.z-z,P.x-roadC(P.z),P.r*.8,.6]) }
+  // speed: as fast as the turns let it, with room to brake before each of them
+  let goal=lerp(lerp(33,40,s.sm),24,Math.max(s.f,s.o*.9,s.rk*.7)),turn=0; const grip=6.2*r.sp.mu*D.skill;
+  for(let d=0;d<=78;d+=6){ const a=sectI(Math.floor(z+d-9)).c,b=sectI(Math.floor(z+d)).c,c=sectI(Math.floor(z+d+9)).c,g=(c-a)/18,k=(a-2*b+c)/81/Math.pow(1+g*g,1.5); if(d<=24) turn+=k/5; goal=Math.min(goal,Math.sqrt(grip/(Math.abs(k)+.004)+9*d)) }
+  goal*=D.skill*(1+band);
+  // the lane: every one is tried in thought, the way there included
+  const base=clamp(D.lane+1.6*n2(z/50,D.seed)+clamp(turn*190,-3.2,3.2),-W,W),R=11+sp*.55; let best=1e9,to=D.o,block=1e9;
+  for(let i=-6;i<=6;i++){ const o=W*i/6; let c=Math.abs(o-base)*.9+Math.abs(o-D.o)*.7,near=1e9;
+    for(const[dz,x,rr,k]of wall){ if(dz<0) continue; const gap=Math.abs(x-lerp(off,o,sstep(0,R,dz)))-rr-hw-.3; if(gap<0){ c+=k*(40+90*(1-dz/55)); if(k>.5) near=Math.min(near,dz) } else if(gap<.9) c+=k*(1-gap)*9 }
+    for(const q of raceAll){ if(q===r) continue; const dz=q.p.z-z; if(dz<-5||dz>38) continue; const x=q.p.x-roadC(q.p.z),dv=sp-Math.hypot(q.v.x,q.v.z); if(dz<6){ if(Math.abs(x-o)<hw+1.7||(x-off)*(x-o)<0) c+=26 } else if(dv>-.5||dz<12){ const g=Math.abs(x-o)-hw-1.6; if(g<0) c+=24*(1-dz/50) } }
+    if(c<best){ best=c; to=o; block=near } }
+  D.o=to; if(block<50) goal=Math.min(goal,Math.sqrt(25+9*Math.max(0,block-5))); // no free lane: slow down
+  for(const q of raceAll) if(q!==r){ const dz=q.p.z-z,vo=Math.hypot(q.v.x,q.v.z); if(dz>2&&dz<8+sp*.6&&vo<sp&&Math.abs(q.p.x-roadC(q.p.z)-off)<hw+1) goal=Math.min(goal,Math.max(4,vo+Math.max(0,dz-6)*.6)) } // behind one that stands it creeps on to get round, and backs out if it cannot
+  D.goal=goal }
+function raceDrive(r,dt){ const D=r.drv,sp=Math.hypot(r.v.x,r.v.z),z=r.p.z,yaw=Math.atan2(raW.x,raW.z),ahead=z-car.p.z;
+  r.band=clamp(-ahead/110,-1,1)*RBAND; if((D.t-=dt)<=0){ D.t=.13; raceLook(r,sp) } D.os=damp(D.os,D.o,2.6,dt);
+  const L=7+sp*.6,vd=sp>4?Math.atan2(r.v.x,r.v.z):yaw,a=wrap(Math.atan2(roadC(z+L)+D.os-r.p.x,L)-yaw-wrap(vd-yaw)*.5); let goal=D.goal; if(D.leash) goal*=1-sstep(140,230,ahead); // waits for the player round the corner
+  if(r.wait) goal=0; let steer=clamp(a*3.4-r.w.y*.15,-1,1); D.gas=goal<.5?0:clamp((goal-sp)*.4+.25,0,1); D.brake=goal<.5?1:clamp((sp-goal-1)*.3,0,1);
+  if(D.back>0){ D.back-=dt; D.gas=0; D.brake=0; steer*=-1 } else{ D.stuck=goal>3&&sp<1.4?D.stuck+dt:Math.max(0,D.stuck-dt*2); if(D.stuck>1.6){ D.stuck=0; if(++D.tries<3) D.back=1.3; else D.over=9 } if(sp>8) D.tries=0 }
+  D.steer=damp(D.steer,steer*lerp(.60,.15,clamp((sp-4)/30,0,1)),8,dt); r.brk=D.brake>.1?1:0;
+  // on its roof or wedged for good: back on the road, as the player's car
+  D.over=raU.y<.35&&sp<4?D.over+dt:D.over>8?D.over:0; if(D.over>1.6||!isFinite(r.p.x+r.p.y+r.q.w)||r.p.y<sectI(Math.floor(isFinite(z)?z:0)).b-15){ const q=isFinite(z)?z:car.p.z-40; D.tries=0; D.resets++; racerPut(r,racerFree(r,q+3),0) }
+  if(D.leash&&(ahead<-200||ahead>420)){ D.tries=0; racerPut(r,racerFree(r,car.p.z-70),D.lane); r.v.copy(raN.set(0,0,1).applyQuaternion(r.q)).multiplyScalar(Math.min(20,car.v.length())); for(const w of r.wheels) w.om=r.v.length()/w.r } }
+const racerFree=(r,z)=>{ for(let k=0;k<20&&raceAll.some(q=>q!==r&&Math.abs(q.p.z-z)<6);k++) z-=6; return z };
+/* --- the body --- */
+const raceAxes=r=>{ raU.set(0,1,0).applyQuaternion(r.q); raW.set(0,0,1).applyQuaternion(r.q); raL.set(1,0,0).applyQuaternion(r.q) };
+const raceF=(F,at)=>{ raF.add(F); raT.add(raC.crossVectors(at,F)) };
+// 60 times a second: the driver, the slope under every wheel, stones within reach
+function raceSense(r,dt){ raceAxes(r); raceDrive(r,dt); raceAxes(r); const D=r.drv; D.hit.length=0; for(const o of D.rocks) if(Math.abs(o.x-r.p.x)<6&&Math.abs(o.z-r.p.z)<6) D.hit.push(o); r.wall=sectI(Math.floor(r.p.z));
+  for(const w of r.wheels){ const x=w.hx=r.p.x+raL.x*w.x+raW.x*w.z+raU.x*w.s,z=w.hz=r.p.z+raL.z*w.x+raW.z*w.z+raU.z*w.s; let y=groundAt(x,z); w.dx=(groundAt(x+.4,z)-y)/.4; w.dz=(groundAt(x,z+.4)-y)/.4; const wl=waterLevel(z); w.wet=wl>-1e8?clamp(wl-y,0,1.5):0;
+    let l=0; for(const o of D.hit) if(o.kind==1){ const q=((x-o.x)**2+(z-o.z)**2)/(o.r+.3)**2; if(q<1) l=Math.max(l,o.y+o.h*.92*(1-q)-y) } for(const b of loads.values()) if(b.on&&b.half){ raN.set(0,0,1).applyQuaternion(b.q); const dx=x-b.p.x,dz=z-b.p.z,t=clamp(dx*raN.x+dz*raN.z,-b.half,b.half),e=Math.hypot(dx-raN.x*t,dz-raN.z*t); if(e<.75) l=Math.max(l,(b.p.y+.3-y)*(1-(e/.75)**2)) }
+    w.lift=w.gy===undefined?l:Math.max(l,(w.lift||0)-dt*4); w.gy=y+w.lift; w.n.set(-w.dx,1,-w.dz).normalize() } }
+function raceBody(r,h){ raceAxes(r); const D=r.drv,sp=r.sp,m=r.m,kM=m/1300,N=r.wheels.length,vf=r.v.dot(raW),v=r.v.length(),rev=D.back>0; raF.set(0,-m*G,0); raT.set(0,0,0);
+  const drive=(rev?-6500*kM*clamp(1+vf/4,0,1):D.gas*Math.min(sp.F,sp.P/Math.max(4,Math.abs(vf)))*(1+(r.band||0)))/N,brake=(D.brake*9000+(D.gas<.05&&!rev?700:0))*kM/N; let ground=0,low=raU.y<.88;
+  for(let i=0;i<N;i++){ const w=r.wheels[i]; w.a=w.front?D.steer*(1+(w.x>0?1:-1)*D.steer*.22):-D.steer*(sp.rearSteer||0)*w.rs*sstep(16,6,v);
+    raR.copy(raL).multiplyScalar(w.x).addScaledVector(raW,w.z); const X=r.p.x+raR.x,Y=r.p.y+raR.y,Z=r.p.z+raR.z,s=raU.y>.3?(w.gy+w.dx*(X+raU.x*w.s-w.hx)+w.dz*(Z+raU.z*w.s-w.hz)+w.r/w.n.y-Y)/raU.y:-9, min=w.s0-DROOP,max=w.s0+BUMP; w.con=s>min;
+    if(!w.con){ w.s=Math.max(min,w.s-h*3); w.fn=w.pen=0; w.om+=h*(drive/14-w.om*.3); w.rot+=w.om*h; low=true; continue }
+    const over=Math.max(0,s-max); w.s=Math.min(s,max); if(w.s>w.s0+.14) low=true; ground++;
+    raV.crossVectors(r.w,raR).add(r.v); const sv=clamp(-raV.dot(w.n)/Math.max(.4,raU.dot(w.n)),-6,6),x=w.s-(w.s0-SAG);
+    const Fn=w.fn=clamp(w.q*(KS*x+K3*x*x*x+(sv>0?CB:CR)*sv+KROLL*(w.s-r.wheels[i^1].s))+Math.max(1,w.q)*(95000*Math.max(0,w.s-max+.11)+110000*over),0,42000*Math.max(1,w.q)); w.pen=Fn/KT;
+    // the tyre: along the wheel it gives what is asked, across it holds against sliding, together no more than the grip
+    raN.copy(raW).multiplyScalar(Math.cos(w.a)).addScaledVector(raL,Math.sin(w.a)); raN.addScaledVector(w.n,-raN.dot(w.n)).normalize(); raC.crossVectors(w.n,raN); const vl=raV.dot(raN),vs=raV.dot(raC),mu=(w.front?1.08:1.22)*sp.mu,top=mu*Fn;
+    let Fx=drive-clamp(vl*m/N/h*.5,-brake-Fn*.012,brake+Fn*.012),Fy=-top*clamp(vs/Math.max(Math.abs(vl),3.2)/.17,-1.6,1.6); const l=Math.hypot(Fx,Fy)/Math.max(1,top); if(l>1){ Fx/=l; Fy/=l } w.slip=Math.max(0,l-1);
+    w.om=vl/w.r+(l>1&&drive?Math.sign(drive)*Math.min(8,w.slip*5):0); w.rot+=w.om*h;
+    raV.copy(w.n).multiplyScalar(Fn).addScaledVector(raN,Fx).addScaledVector(raC,Fy); raR.addScaledVector(raU,w.s-w.r*.25); raceF(raV,raR); w.cp.set(X+raU.x*w.s-w.n.x*w.r,Y+raU.y*w.s-w.n.y*w.r,Z+raU.z*w.s-w.n.z*w.r);
+    if(w.wet>.02) raF.addScaledVector(r.v,-w.wet*(180+24*v)*kM) }
+  if(low) for(const b of r.bp){ raR.copy(b).applyQuaternion(r.q); const X=r.p.x+raR.x,Z=r.p.z+raR.z,y=groundAt(X,Z)-r.p.y-raR.y; if(y<=0) continue; normalAt(X,Z,raN); raV.crossVectors(r.w,raR).add(r.v); const vn=raV.dot(raN),n=clamp(55000*y*raN.y-3500*vn,0,45000)*kM; raV.addScaledVector(raN,-vn); const l=raV.length();
+      raV.multiplyScalar(-Math.min(.35*n,l*900)/(l+.01)).addScaledVector(raN,n); raceF(raV,raR) }
+  // the walls of the canyon, then boulders and trees
+  for(const e of[1,-1]){ raR.copy(raW).multiplyScalar(e*sp.half[1]*.85); const Z=r.p.z+raR.z,d=r.p.x+raR.x-roadC(Z),k=d>0?1:-1,over=Math.abs(d)+sp.half[0]-(d>0?r.wall.l:r.wall.r)-r.wall.tw+1.2; if(over<=0) continue; raN.set(-k,0,k*(roadC(Z+2)-roadC(Z-2))/4).normalize(); raV.crossVectors(r.w,raR).add(r.v); raceF(raV.copy(raN).multiplyScalar(clamp(38000*over-3000*raV.dot(raN),0,40000)*kM),raR) }
+  for(const o of D.hit) if(o.kind>=2) for(const c of sp.sph){ raR.copy(raW).multiplyScalar(c); raN.copy(r.p).add(raR); raN.x-=o.x; raN.y=o.kind>=3?0:raN.y-o.y-o.h*.25; raN.z-=o.z; const l=raN.length(),e=o.r*.9+.95-l; if(e<=0||l<.01) continue; raN.divideScalar(l); raV.crossVectors(r.w,raR).add(r.v); raceF(raV.copy(raN).multiplyScalar(clamp(70000*e-4000*raV.dot(raN),0,70000)*kM),raR) }
+  // drag and the same help the player gets: the car turns back to where it goes and does not trip over its own wheels
+  raF.addScaledVector(r.v,-(45+1.5*v)*sp.drag); const b=v>5&&vf>0?Math.atan2(r.v.dot(raL),vf):0,kI=r.I.y/2200; raT.addScaledVector(raU,clamp(Math.sign(b)*Math.max(0,Math.abs(b)-.10),-.7,.7)*(ground?13000:3500)*kI);
+  if(ground){ raT.addScaledVector(raU,-2300*kI*r.w.dot(raU)); if(raU.y<.90) raT.addScaledVector(raC.crossVectors(raU,UP),15000*kM).addScaledVector(raW,-1800*kM*r.w.dot(raW)) } else raT.addScaledVector(raC.crossVectors(raU,UP),5200*r.I.x/1900).addScaledVector(r.w,-2600*r.I.x/1900);
+  r.ground=ground; r.v.addScaledVector(raF,h/m); raI.copy(r.q).conjugate(); raT.applyQuaternion(raI); raN.copy(r.w).applyQuaternion(raI); raC.copy(raN).multiply(r.I); raT.sub(raV.crossVectors(raN,raC)); r.w.copy(raN.addScaledVector(raT.divide(r.I),h)).applyQuaternion(r.q).clampLength(0,9);
+  if(D.brake>.9&&ground===N&&v<.25){ r.v.set(0,r.v.y,0); r.w.set(0,0,0) } // stands
+  r.p.addScaledVector(r.v,h); const w=r.w; _q.set(w.x*h/2,w.y*h/2,w.z*h/2,0).multiply(r.q); r.q.set(r.q.x+_q.x,r.q.y+_q.y,r.q.z+_q.z,r.q.w+_q.w).normalize() }
+/* --- cars against each other: what one gets the other gives. The player is a body like the rest --- */
+const raceMe={p:car.p,v:car.v,w:car.w,q:car.q,me:true}, raceAll=[raceMe], raA=V(), raB=V(), raD=V(), raE=V();
+function racePush(c,F,at,h,k){ c.v.addScaledVector(F,k*h/c.m); raI.copy(c.q).conjugate(); raC.crossVectors(at,F).applyQuaternion(raI).divide(c.I).applyQuaternion(c.q); c.w.addScaledVector(raC,k*h) }
+function raceTouch(a,b,h){ const dx=a.p.x-b.p.x,dz=a.p.z-b.p.z,R=a.reach+b.reach; if(dx*dx+dz*dz>R*R||Math.abs(a.p.y-b.p.y)>1.7) return; raA.set(0,0,1).applyQuaternion(a.q); raB.set(0,0,1).applyQuaternion(b.q); const k=a.m*b.m/(a.m+b.m)/650;
+  for(const i of a.sph) for(const j of b.sph){ raR.copy(raA).multiplyScalar(i); raL.copy(raB).multiplyScalar(j); raN.set(dx+raR.x-raL.x,(a.p.y+raR.y-b.p.y-raL.y)*.25,dz+raR.z-raL.z); const l=raN.length(),e=2.05-l; if(e<=0||l<.01) continue; raN.divideScalar(l);
+    raV.crossVectors(a.w,raR).add(a.v).sub(raD.crossVectors(b.w,raL)).sub(b.v); const vn=raV.dot(raN),n=clamp(60000*Math.min(e,.5)-7000*vn,0,60000)*k; raV.addScaledVector(raN,-vn); const s=raV.length(); raE.copy(raN).multiplyScalar(n).addScaledVector(raV,-Math.min(.25*n,s*900*k)/(s+.01)); racePush(a,raE,raR,h,1); racePush(b,raE,raL,h,-1);
+    if(a.me){ car.hit=Math.max(car.hit,n/(a.m/1300)*5e-6); knock(-vn,2,b,'ct',raN.dot(lf)*.5); batter(-vn,raR.addScaledVector(raN,-.95),b) } } }
+// one small step of all of them, right after the player's
+let raceT=0; function raceStep(h){ if(rivals.length===0&&raceAll.length===1) return; if((raceT-=h)<=0){ raceT=Math.max(0,raceT+RACEP); raceAll.length=1; raceMe.m=M; raceMe.I=IN; raceMe.sph=spec.sph; raceMe.reach=Math.max(...spec.sph.map(Math.abs))+1.1; for(const r of rivals) if(r.drv){ r.sph=r.sp.sph; r.reach=Math.max(...r.sph.map(Math.abs))+1.1; raceAll.push(r) } for(let i=1;i<raceAll.length;i++) raceSense(raceAll[i],RACEP) }
+  for(let i=1;i<raceAll.length;i++) raceBody(raceAll[i],h); for(let i=0;i<raceAll.length;i++) for(let j=i+1;j<raceAll.length;j++) raceTouch(raceAll[i],raceAll[j],h) }
+/* once a frame: they start when the player does, dust from under the wheels of those in sight */
+let raceDT=0; function raceFrame(dt){ if(!rivals.length) return; if(rivShow.hold&&(demo||car.v.length()>1.5&&input.gas>.1)){ rivShow.hold=false; for(const r of rivShow.L) r.wait=false }
+  if((raceDT+=dt)<1/60) return; raceDT%=1/60; const K=Math.min(2,GV.dust)*(mobile?.75:1)*dustKeep,R=Math.random;
+  for(const r of rivals){ if(!r.drv||!r.seen||r.d>110) continue; const v=Math.hypot(r.v.x,r.v.z),k=K*(r.d<45?1:.55); for(const w of r.wheels){ if(w.front||!w.con) continue; if(w.wet>.05){ if(v>3&&R()<.5*k) puff(w.cp.x,w.cp.y+w.wet+.1,w.cp.z,r.v.x*.4+(R()-.5)*3,1.5+R()*2,r.v.z*.4+(R()-.5)*3,.4+R()*.4,.7,.6+R()*.4,6); continue }
+      const s=clamp(v/24,0,1)*.6+clamp(w.slip,0,2)*.35; if(R()>s*k) continue; dustTone(w.cp.x,w.cp.z,w.cp.y); puffLit=litAt(w.cp.x,w.cp.y+.5,w.cp.z); puff(w.cp.x+(R()-.5)*.3,w.cp.y+.2,w.cp.z,r.v.x*.28+(R()-.5)*1.8,.25+R()*.6,r.v.z*.28+(R()-.5)*1.8,.55+R()*.9,dense(.66+.34*s),1.6+R()*2.6) } } }
+/* ?rivals=4: so many rivals on the road. They stand ahead in two rows, start with the player and stay around: no finish, no places */
+const rivShow={L:[],hold:false}; rivShow.want=+new URLSearchParams(location.search).get('rivals')||0;
+function rivalsShow(n){ for(const r of rivShow.L) removeRival(r); rivShow.L=[]; for(let k=0;k<Math.min(n,RIVN);k++){ const r=addRacer((carId+1+k)%ROAM,{skill:[.98,.92,1.04,.87][k%4],leash:true}); if(r) rivShow.L.push(r) } rivGrid() }
+function rivGrid(){ rivShow.hold=rivShow.L.length>0; rivShow.L.forEach((r,k)=>{ if(!rivals.includes(r)) return; const z=car.p.z+9+(k>>1)*8+(k&1)*3; r.wait=true; r.drv.resets=0; racerPut(r,z,(k&1?-1:1)*Math.min(2.6,roadW(sectI(Math.floor(z))))) }) }
 
 /* ================= what a frame is made of =================
    A tap on the frame counter stops the game for a few seconds and draws the picture in front of the camera again and again, each time without one of its parts.
@@ -3942,7 +4034,7 @@ async function cost(rounds=6,each=2){ const was=window.__manual,el=$('fps'),n=v=
     for(let r=0;r<rounds;r++){ el.textContent=`Замер ${r+1}/${rounds}`; await costWait(30);
       for(let i=0;i<L.length;i++){ const a=shot(true),back=L[i][1](); A.push(a); try{ T[i].push(a-shot(!L[i][2])) } finally{ back() } await nextFrame(); } }
     // scripts: a step of the game and its heaviest parts
-    const S=[['шаг игры',()=>tick(1/60)],['физика',()=>{ for(let i=0;i<4;i++) step(1/240) }],['отбор растений',plantLod],['тени леса',()=>leafShadows(1/60)],['тени мягкие',()=>shadeStep()],['свет',giStep],['поза машины',()=>pose(1/60)],['пыль',()=>dustStep(1/60)],['волны',()=>waveStep(1/60)],['рельеф',()=>heightStep()],['колеи',()=>tracks(1/60)],['грязь',()=>{ soilStep(1/60);dirtStep(1/60) }],['камера',()=>camStep(1/60)],['табло',()=>hud(1/60)],['звук',()=>sound(1/60)]].map(([k,f])=>{ let s=0; for(let i=0;i<24;i++){ const t=performance.now(); f(); s+=performance.now()-t } return[k,s/24] });
+    const S=[['шаг игры',()=>tick(1/60)],['физика',()=>{ for(let i=0;i<4;i++) step(1/240) }],...raceAll.length>1?[['соперники',()=>{ for(let i=0;i<4;i++) raceStep(1/240) }]]:[],['отбор растений',plantLod],['тени леса',()=>leafShadows(1/60)],['тени мягкие',()=>shadeStep()],['свет',giStep],['поза машины',()=>pose(1/60)],['пыль',()=>dustStep(1/60)],['волны',()=>waveStep(1/60)],['рельеф',()=>heightStep()],['колеи',()=>tracks(1/60)],['грязь',()=>{ soilStep(1/60);dirtStep(1/60) }],['камера',()=>camStep(1/60)],['табло',()=>hud(1/60)],['звук',()=>sound(1/60)]].map(([k,f])=>{ let s=0; for(let i=0;i<24;i++){ const t=performance.now(); f(); s+=performance.now()-t } return[k,s/24] });
     const all=costMid(A), G=L.map(([k],i)=>[k,costMid(T[i])]), base=all-G.shift()[1];
     const out={all,base,js:costMid(J),draw:G,scripts:S,gpu:costGpu()};
     el.textContent=`${out.gpu}\nКадр ${n(all)} мс, JS ${n(out.js)}\nПустой кадр ${n(base)}\n`+'Без чего короче на\n'+G.map(([k,v])=>`${n(v).padStart(5)} ${k}`).join('\n')+'\nСкрипты\n'+S.filter(x=>x[1]>=.1).map(([k,v])=>`${n(v).padStart(5)} ${k}`).join('\n'); costOn=2; return out;
@@ -3996,7 +4088,7 @@ const z0=saved.z||0; org.set(at(z0).c,at(z0).b,z0); trackM.position.copy(org);he
 { const c=SPECS.findIndex(s=>s.id==new URLSearchParams(location.search).get('car')); const k=saved.car??OPT.car; setCar(c>=0?c:SPECS[k]?.story?0:k) } reset(z0); car.v.copy(V(0,0,14).applyQuaternion(car.q)); if(!demo){car.v.set(0,0,0);$('ui').classList.remove('demo')} setAuto(auto); setCam(camMode); soundIcon(); engIcon(); buildMenu();
 for(const w of car.wheels) w.om=car.v.length()/w.r;
 let last=0,slow=0,ready=false,open=false;
-function tick(dt){ swapStep(dt); gfxZone(); daylight(dt); gatherRocks(car.p.x,car.p.z); control(dt); engineStep(dt); winchStep(dt); blow.v=0; const n=Math.max(1,Math.ceil(dt*240)); for(let i=0;i<n;i++) step(dt/n); rebase(); heapStep(dt); tracks(dt); soilStep(dt); dirtStep(dt); giStep(); dustStep(dt); pressStep(dt); camStep(dt); lensStep(dt); heightStep(); waveStep(dt); plantLod(); pose(dt); if(rivShow.L.length) rivShowStep(dt); rivalsStep(dt); loadsDraw(dt); leafShadows(dt); shadeStep(); hud(dt); idleStep(dt); sound(dt); }
+function tick(dt){ swapStep(dt); gfxZone(); daylight(dt); gatherRocks(car.p.x,car.p.z); control(dt); engineStep(dt); winchStep(dt); blow.v=0; const n=Math.max(1,Math.ceil(dt*240)); for(let i=0;i<n;i++) { step(dt/n); raceStep(dt/n) } rebase(); heapStep(dt); tracks(dt); soilStep(dt); dirtStep(dt); giStep(); dustStep(dt); pressStep(dt); camStep(dt); lensStep(dt); heightStep(); waveStep(dt); plantLod(); pose(dt); raceFrame(dt); rivalsStep(dt); loadsDraw(dt); leafShadows(dt); shadeStep(); hud(dt); idleStep(dt); sound(dt); }
 /* When frames take too long, detailed plants and grass are first gradually drawn closer to the camera only. If that is not enough and the game still runs below 36 fps,
    the picture gives way step by step: 4 samples of smoothing to 2 (or to the fast kind), the resolution down to a pixel per point, smoothing off, and below 30 fps
    the light graphics (setLow), where the picture starts again from its best, and the resolution down to DPRMIN. The light graphics stays: every switch compiles the shaders again.
@@ -4044,7 +4136,7 @@ function frame(now){
   if(paused){if(au?.on)ambience(0,0);if(gfxOpen){giStep();shadeStep();plantLod();leafShadows(raw)}}else tick(dt); streamChunks(car.p.z,fw.z>-.3?1:-1,paused&&gfxOpen?24:chunks.has(Math.floor(car.p.z/CH)+(fw.z>-.3?5:-5))?1:2.5); mirrorStep(); seeStep(); drawMain(); if(OPT.fps) fpsStep(raw,performance.now()-t0);
 }
 document.addEventListener('visibilitychange',()=>{if(au?.on)document.hidden?au.A.suspend():au.A.resume()});
-window.buggy={rig:()=>({THREE,V,Geo,SPECS,CAB,furnish,wiperOf,tireI,rimI,discI,calI,susI,flagGeo,KO,mats,trim,steel,cloth2,shellM,ledM}),cost,sus:susA,susT,bones:{A:boneA,T:boneT,step:bonesStep,batter},rivals:{list:rivals,add:addRival,remove:removeRival,ready:rivalsReady,step:rivalsStep,stand:rivalStand,show:rivalsShow,G:rivG,T:rivT,S:rivS},winch:WIN,loads,findsAt,get aim(){return aim},winchHook,winchOff,get orbit(){return[orbit,orbitP]},padStep,padSetup,padRead,pad,get padCur(){return padCur},mix:()=>MIX,mixPack,pools,ps,set veil(v){veil=v},pace,get dpr(){return dpr},get low(){return low},get aa(){return aaL[aa]},aaL,get main(){return mainT},get fill(){return fill},get wetFill(){return wetFill},get load(){return load},set load(v){load=v},swap,swapTo,get cab(){return vis.cab},pickCar,look:(o,p)=>{orbit=o;orbitP=p;OPT.cab.o=o;OPT.cab.p=p},keys,touch,car,get spec(){return spec},setCar,archesOf,input,tick,R,scene,cam,setCam,reset,chunks,takeOver,stream:streamChunks,render:()=>{mirrorStep();mirrorStep(1);seeStep();drawMain()},shot:n=>{camMode=3;shot=n;shotT=99;snap=true},at,groundAt,typeOf,tunnelIn,lakeNear,streamsNear,waterLevel,lod:plantLod,lean,pose,wipe,camera,U,gw,craters,crater,groundInfo,slam,shade:shadeAll,dirt:bodyD,GV,get LOOK(){return LOOK},pageSource,gotoZone,gfxZone,gfxApply,litAt,clearance,archT,bakeSun,BE,D7,veg,beamU,hm,hT,wv,stamp,waveStep,room,camFree,get pull(){return pull},gfxRead,get vis(){return vis},puffs:du,dustO:()=>org,bow,fallW,topAt,sheetsNear,pan,panels,lens:ln,lensStep,time:t=>{tod=t*Math.PI;daylight(0);giAll()},goto:z=>{reset(z);snap=true;sect.clear();streamChunks(z,1,1e5)},giAll,sectI,soil:soilA,rimSoil:rimA,heap,trick,play,audio:()=>au,rpm:()=>[rpm,gear],eng,engine,blow,nearB,snd,OPT,get paused(){return paused},get score(){return score}};
+window.buggy={rig:()=>({THREE,V,Geo,SPECS,CAB,furnish,wiperOf,tireI,rimI,discI,calI,susI,flagGeo,KO,mats,trim,steel,cloth2,shellM,ledM}),cost,sus:susA,susT,bones:{A:boneA,T:boneT,step:bonesStep,batter},rivals:{list:rivals,add:addRival,remove:removeRival,ready:rivalsReady,step:rivalsStep,stand:rivalStand,show:rivalsShow,race:addRacer,phys:raceStep,put:racerPut,grid:rivGrid,G:rivG,T:rivT,S:rivS},winch:WIN,loads,findsAt,get aim(){return aim},winchHook,winchOff,get orbit(){return[orbit,orbitP]},padStep,padSetup,padRead,pad,get padCur(){return padCur},mix:()=>MIX,mixPack,pools,ps,set veil(v){veil=v},pace,get dpr(){return dpr},get low(){return low},get aa(){return aaL[aa]},aaL,get main(){return mainT},get fill(){return fill},get wetFill(){return wetFill},get load(){return load},set load(v){load=v},swap,swapTo,get cab(){return vis.cab},pickCar,look:(o,p)=>{orbit=o;orbitP=p;OPT.cab.o=o;OPT.cab.p=p},keys,touch,car,get spec(){return spec},setCar,archesOf,input,tick,R,scene,cam,setCam,reset,chunks,takeOver,stream:streamChunks,render:()=>{mirrorStep();mirrorStep(1);seeStep();drawMain()},shot:n=>{camMode=3;shot=n;shotT=99;snap=true},at,groundAt,typeOf,tunnelIn,lakeNear,streamsNear,waterLevel,lod:plantLod,lean,pose,wipe,camera,U,gw,craters,crater,groundInfo,slam,shade:shadeAll,dirt:bodyD,GV,get LOOK(){return LOOK},pageSource,gotoZone,gfxZone,gfxApply,litAt,clearance,archT,bakeSun,BE,D7,veg,beamU,hm,hT,wv,stamp,waveStep,room,camFree,get pull(){return pull},gfxRead,get vis(){return vis},puffs:du,dustO:()=>org,bow,fallW,topAt,sheetsNear,pan,panels,lens:ln,lensStep,time:t=>{tod=t*Math.PI;daylight(0);giAll()},goto:z=>{reset(z);snap=true;sect.clear();streamChunks(z,1,1e5)},giAll,sectI,soil:soilA,rimSoil:rimA,heap,trick,play,audio:()=>au,rpm:()=>[rpm,gear],eng,engine,blow,nearB,snd,OPT,get paused(){return paused},get score(){return score}};
 hot?.snapshot?.(()=>({seed:SEED,z:car.p.z,dist:maxZ,drive:!demo,auto,cam:camMode,tod,score,car:carId}));
 requestAnimationFrame(frame);
 }
